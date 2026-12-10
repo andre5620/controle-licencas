@@ -4,11 +4,18 @@ const SPREADSHEET_REFERENCE = window.SPREADSHEET_REFERENCE || null;
 const SPREADSHEET_LICENSES = window.SPREADSHEET_LICENSES || {};
 const PROCESS_FLOWS = window.PROCESS_FLOWS || {};
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const LICENSE_STATUSES = ['Pendente','Em análise','Condicionada','Obtida','Dispensada','Indeferida','Não aplicável'];
 const OPEN_STATUSES = ['Pendente','Em análise','Condicionada','Indeferida'];
 const ACTIVITY_STATUSES = ['Não iniciado','Working on it','Stuck','Done','N/A'];
 const STEP_DONE = ['Done','N/A'];
+/* Rótulos em português; os valores gravados continuam os mesmos. */
+const ACTIVITY_STATUS_LABEL = {'Não iniciado':'Não iniciado','Working on it':'Em andamento','Stuck':'Travado','Done':'Concluído','N/A':'N/A'};
+const activityStatusLabel = status=>ACTIVITY_STATUS_LABEL[status] || status || '—';
+/* Integração com o Monday: com activitiesSource 'monday', as atividades são editadas no Monday
+   e chegam ao painel pela rotina de sincronização; aqui ficam somente para leitura. */
+const INTEGRATION = window.INTEGRATION_CONFIG || {};
+const ACTIVITIES_FROM_MONDAY = INTEGRATION.activitiesSource === 'monday';
 const PROFILE_FIELDS = [
   ['Razão social', 'razaoSocial'], ['CNPJ', 'cnpj'], ['Endereço', 'endereco'],
   ['Atividade ambiental', 'atividadeAmbiental'], ['Atividades conduzidas', 'atividadesConduzidas'],
@@ -1775,11 +1782,23 @@ function renderCard(lic){
 
 /* Só um card fica em edição por vez; as mudanças ficam no rascunho até Salvar. */
 let licenseEditor = null;
-const LICENSE_EDIT_FIELDS = ['risco','razaoSocial','categoria','orgaoEmissor','tipoLicenca','status','dataEmissao','vencimento','antecedenciaDias','notes'];
+const LICENSE_EDIT_FIELDS = ['risco','razaoSocial','categoria','orgaoEmissor','tipoLicenca','status','dataEmissao','vencimento','antecedenciaDias','pastaGED','notes'];
 
 function readItem(label, value, cls = ''){
   const text = String(value ?? '').trim();
   return `<div class="${cls}"><dt>${label}</dt><dd class="${text ? '' : 'is-empty'}">${text ? esc(text) : '—'}</dd></div>`;
+}
+
+function gedUrl(value){
+  try{
+    return value ? oneDriveUrl(value) : '';
+  }catch{
+    return '';
+  }
+}
+
+function linkItem(label, url, text){
+  return `<div><dt>${label}</dt><dd class="${url ? '' : 'is-empty'}">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : '—'}</dd></div>`;
 }
 
 function renderFields(lic){
@@ -1800,6 +1819,8 @@ function renderFields(lic){
         ${readItem('Data de emissão', lic.dataEmissao ? fmtDate(lic.dataEmissao) : '')}
         ${readItem('Vencimento', lic.vencimento ? fmtDate(lic.vencimento) : '')}
         ${readItem('Janela de renovação', `${lic.antecedenciaDias || defaultLead} dias${lic.antecedenciaDias ? '' : ' (padrão)'}`)}
+        ${linkItem('Pasta GED', gedUrl(lic.pastaGED), 'Abrir pasta')}
+        ${linkItem('Item no Monday', mondayUrl(lic.mondayUrl), 'Abrir item')}
         ${readItem('Notas', lic.notes, 'full notes')}
       </dl>`;
   }
@@ -1828,6 +1849,7 @@ function renderFields(lic){
       ${f('Data de emissão','dataEmissao','date')}
       ${f('Vencimento','vencimento','date')}
       <div class="field"><label for="${inputId('antecedenciaDias')}">Janela de renovação (dias)</label><input id="${inputId('antecedenciaDias')}" type="number" min="1" step="1" data-lic="${id}" data-field="antecedenciaDias" value="${esc(value('antecedenciaDias'))}" placeholder="${esc(defaultLead)}" title="Dias antes do vencimento em que a renovação entra no ciclo mensal"></div>
+      ${f('Pasta GED (link do SharePoint/OneDrive)','pastaGED','url','wide')}
       <div class="field full"><label for="${inputId('notes')}">Notas</label><textarea id="${inputId('notes')}" data-lic="${id}" data-field="notes">${esc(value('notes'))}</textarea></div>
     </div>
     <div class="editor-actions">
@@ -1868,6 +1890,15 @@ async function saveLicenseEdit(){
     showToast('A licença não está mais disponível. Carregue o servidor.');
     render();
     return false;
+  }
+  if('pastaGED' in editor.draft){
+    const value = String(editor.draft.pastaGED || '').trim();
+    try{
+      editor.draft.pastaGED = value ? oneDriveUrl(value) : '';
+    }catch(error){
+      showToast(error.message);
+      return false;
+    }
   }
   LICENSE_EDIT_FIELDS.forEach(key=>{
     if(key in editor.draft) lic[key] = editor.draft[key];
@@ -1915,7 +1946,55 @@ function activityKey(lic, activity, index){
   return `${lic.id}:${activity.id || index}`;
 }
 
+/* Aceita só links HTTPS do Monday (monday.com ou subdomínio da conta). */
+function mondayUrl(value){
+  if(!value) return '';
+  try{
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
+      && (host === 'monday.com' || host.endsWith('.monday.com')) ? url.href : '';
+  }catch{
+    return '';
+  }
+}
+
+function mondayLink(lic, label = 'Abrir no Monday'){
+  const url = mondayUrl(lic.mondayUrl) || mondayUrl(INTEGRATION.mondayBoardUrl);
+  return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : '';
+}
+
+/* Atividades vindas do Monday: tabela só de leitura, subatividades logo abaixo da atividade. */
+function renderActivitiesReadOnly(lic){
+  const steps = new Map(flowStepOptions(lic).map(node=>[node.id, node.nome]));
+  const removed = item=>item.removidaMonday ? ' <span class="badge badge-late">Removida no Monday — revisar</span>' : '';
+  const date = value=>value ? esc(fmtDate(value)) : '—';
+  const row = (item, etapa, sub)=>`
+    <tr class="act-row-ro${sub ? ' act-sub-ro' : ''}${activityLateDays(item) ? ' act-late' : ''}">
+      <td>${sub ? '↳ ' : ''}${esc(item.name)}${removed(item)}${lateBadge(item)}</td>
+      <td>${esc(etapa)}</td>
+      <td>${esc(item.owner || '—')}</td>
+      <td><span class="act-status ${actStatusClass(item.status)}">${esc(activityStatusLabel(item.status))}</span></td>
+      <td>${date(item.dataInicio)}</td>
+      <td>${date(item.dataFim)}</td>
+      <td>${esc(item.observacao || '')}</td>
+    </tr>`;
+  const rows = (lic.activities || []).map(a=>{
+    const etapa = steps.get(a.etapaPadraoId) || '—';
+    return row(a, etapa, false) + (a.subatividades || []).map(sub=>row(sub, etapa, true)).join('');
+  }).join('');
+  const link = mondayLink(lic);
+  return `
+  <div class="section-label">Atividades / etapas · editadas no Monday${link ? ` <span class="monday-link">${link}</span>` : ''}</div>
+  <p class="flow-help">As atividades são atualizadas no Monday e chegam aqui na sincronização de segunda e quinta-feira.</p>
+  <div class="table-scroll"><table class="act-table act-table-ro">
+    <thead><tr><th style="width:24%">Atividade</th><th style="width:16%">Etapa do fluxo</th><th style="width:13%">Responsável</th><th style="width:11%">Status</th><th style="width:10%">Início</th><th style="width:10%">Fim</th><th style="width:16%">Observação</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="7" class="sub-empty">Nenhuma atividade sincronizada ainda.</td></tr>'}</tbody>
+  </table></div>`;
+}
+
 function renderActivities(lic){
+  if(ACTIVITIES_FROM_MONDAY) return renderActivitiesReadOnly(lic);
   const steps = flowStepOptions(lic);
   const columns = steps.length ? 9 : 8;
   const rows = lic.activities.map((a,i)=>{
@@ -1934,7 +2013,7 @@ function renderActivities(lic){
             <td><input data-sf="name" value="${esc(sub.name)}" aria-label="Subatividade">${lateBadge(sub)}</td>
             <td><input data-sf="owner" value="${esc(sub.owner||'')}" placeholder="Definir responsável" aria-label="Responsável da subatividade"></td>
             <td><select data-sf="status" class="act-status ${actStatusClass(sub.status)}" aria-label="Status da subatividade">
-              ${ACTIVITY_STATUSES.map(s=>`<option ${s===sub.status?'selected':''}>${s}</option>`).join('')}
+              ${ACTIVITY_STATUSES.map(s=>`<option value="${esc(s)}" ${s===sub.status?'selected':''}>${esc(activityStatusLabel(s))}</option>`).join('')}
             </select></td>
             <td><input type="date" data-sf="dataInicio" value="${esc(sub.dataInicio||'')}" aria-label="Data início da subatividade"></td>
             <td><input type="date" data-sf="dataFim" value="${esc(sub.dataFim||'')}" class="${activityLateDays(sub)?'act-overdue':''}" aria-label="Data fim da subatividade"></td>
@@ -1956,7 +2035,7 @@ function renderActivities(lic){
       <td><input data-af="owner" value="${esc(a.owner||'')}" placeholder="Definir responsável" aria-label="Responsável"></td>
       <td>
         <select data-af="status" class="act-status ${actStatusClass(a.status)}" aria-label="Status"${subs.length ? ' disabled title="Status calculado pelas subatividades"' : ''}>
-          ${ACTIVITY_STATUSES.map(s=>`<option ${s===a.status?'selected':''}>${s}</option>`).join('')}
+          ${ACTIVITY_STATUSES.map(s=>`<option value="${esc(s)}" ${s===a.status?'selected':''}>${esc(activityStatusLabel(s))}</option>`).join('')}
         </select>
       </td>
       <td><input type="date" data-af="date" value="${esc(a.date||'')}" class="${overdue?'act-overdue':''}" aria-label="Data"></td>
@@ -1989,7 +2068,8 @@ function renderFlow(lic){
         : 'Aplicar o fluxo acrescenta as etapas e mantém as atividades atuais.'}</p>
       <div class="flow-apply"><select data-flow-type aria-label="Fluxo do processo">
         ${Object.entries(PROCESS_FLOWS).map(([key, def])=>`<option value="${esc(key)}" ${key===suggested?'selected':''}>${esc(def.nome)}</option>`).join('')}
-      </select><button class="btn btn-primary" data-flow-apply="${esc(lic.id)}">Aplicar fluxo</button></div>
+      </select>${ACTIVITIES_FROM_MONDAY ? '' : `<button class="btn btn-primary" data-flow-apply="${esc(lic.id)}">Aplicar fluxo</button>`}</div>
+      ${ACTIVITIES_FROM_MONDAY ? '<p class="flow-help">O fluxo é aplicado pela sincronização com o Monday.</p>' : ''}
     </section>`;
   }
   const {def, current, fim} = flow;
@@ -1997,7 +2077,7 @@ function renderFlow(lic){
   if(fim){
     action = `<div class="flow-current flow-finished"><div class="flow-kicker">Fluxo concluído</div><strong>${esc(fim)}</strong>
       <p>Quando a próxima janela de renovação abrir, inicie um novo ciclo.</p>
-      <button class="btn" data-flow-cycle="${esc(lic.id)}">Iniciar novo ciclo</button></div>`;
+      ${ACTIVITIES_FROM_MONDAY ? '<p class="flow-help">O novo ciclo começa no Monday quando a janela de renovação abrir.</p>' : `<button class="btn" data-flow-cycle="${esc(lic.id)}">Iniciar novo ciclo</button>`}</div>`;
   }else if(current.node.decisao){
     action = `<div class="flow-current"><div class="flow-kicker">Decisão</div><strong>${esc(current.node.decisao)}</strong>
       <div class="unit-actions">${current.node.opcoes.map(option=>`<button class="btn" data-flow-decide="${esc(lic.id)}" data-gate="${esc(current.node.id)}" data-option="${esc(option.id)}">${esc(option.rotulo)}</button>`).join('')}</div></div>`;
@@ -2006,9 +2086,9 @@ function renderFlow(lic){
     action = `<div class="flow-current"><div class="flow-kicker">Etapa atual${current.node.area ? ` · ${esc(current.node.area)}` : ''}</div>
       <strong>${esc(current.node.nome)}</strong>${current.node.nota ? `<p>${esc(current.node.nota)}</p>` : ''}
       ${pending.length ? `<p>Atividades pendentes desta etapa:</p><ul class="flow-pending">${pending.map(activity=>`<li>${esc(activity.name)}${activity.owner ? ` <small>· ${esc(activity.owner)}</small>` : ''}</li>`).join('')}</ul>` : ''}
-      <button class="btn btn-primary" data-flow-complete="${esc(lic.id)}" data-step="${esc(current.node.id)}" data-count="${pending.length}">${pending.length > 1 ? `Concluir as ${pending.length} atividades da etapa` : 'Concluir etapa'}</button></div>`;
+      ${ACTIVITIES_FROM_MONDAY ? '<p class="flow-help">Conclua as atividades no Monday; a etapa avança na próxima sincronização.</p>' : `<button class="btn btn-primary" data-flow-complete="${esc(lic.id)}" data-step="${esc(current.node.id)}" data-count="${pending.length}">${pending.length > 1 ? `Concluir as ${pending.length} atividades da etapa` : 'Concluir etapa'}</button>`}</div>`;
   }
-  const importable = def === PROCESS_FLOWS.licenca && !lic.fluxo.planilhaImportada && spreadsheetFlowFor(lic);
+  const importable = !ACTIVITIES_FROM_MONDAY && def === PROCESS_FLOWS.licenca && !lic.fluxo.planilhaImportada && spreadsheetFlowFor(lic);
   const history = [...(lic.fluxo.historico || [])].reverse();
   return `<section class="flow-section"><div class="section-label">Fluxo · ${esc(def.nome)} · ciclo ${esc(lic.fluxo.ciclo || 1)}</div>
     ${importable ? `<div class="flow-import"><p class="flow-help">A planilha da unidade tem ${importable.etapas.length} atividades para esta licença. Importar liga cada uma a uma etapa do fluxograma e substitui as etapas genéricas ainda não iniciadas.</p>

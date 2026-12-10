@@ -2,6 +2,17 @@
 
 Todas as alterações relevantes deste projeto serão documentadas neste arquivo.
 
+## [1.16.0] - 2026-12-10
+
+### Integração com o Monday
+
+- Novo arquivo `data/integracao-config.js`. Com `activitiesSource: 'monday'`, as atividades e subatividades passam a ser editadas no Monday e chegam ao painel pela rotina de sincronização (segunda e quinta-feira).
+- Nesse modo, a tabela de atividades fica somente leitura, com a etapa do fluxo, o responsável, o status, as datas e o link "Abrir no Monday". Os botões "Aplicar fluxo", "Concluir etapa", "Importar atividades da planilha" e "Iniciar novo ciclo" dão lugar a avisos; as decisões do fluxo continuam no painel.
+- Atividades removidas no Monday aparecem com o selo "Removida no Monday — revisar" (campo `removidaMonday`).
+- Status das atividades exibidos em português (Em andamento, Travado, Concluído); os valores gravados na base não mudam.
+- Novos campos da licença: **Pasta GED** (link do SharePoint/OneDrive, validado ao salvar) e **Item no Monday** (`mondayUrl`, gravado pela sincronização; só aceita HTTPS em monday.com).
+- Com `activitiesSource: 'painel'`, o comportamento anterior é mantido.
+
 ## [1.15.0] - 2026-10-29
 
 ### Aba Indicadores (POP, seção 7 — indicadores de desempenho do processo)
