@@ -4,7 +4,7 @@ const SPREADSHEET_REFERENCE = window.SPREADSHEET_REFERENCE || null;
 const SPREADSHEET_LICENSES = window.SPREADSHEET_LICENSES || {};
 const PROCESS_FLOWS = window.PROCESS_FLOWS || {};
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const LICENSE_STATUSES = ['Pendente','Em análise','Condicionada','Obtida','Dispensada','Indeferida','Não aplicável'];
 const OPEN_STATUSES = ['Pendente','Em análise','Condicionada','Indeferida'];
 const ACTIVITY_STATUSES = ['Não iniciado','Working on it','Stuck','Done','N/A'];
@@ -2801,6 +2801,60 @@ document.getElementById('btnSaveNewLic').addEventListener('click', async ()=>{
 --------------------------------------------------------------- */
 document.getElementById('btnExport').addEventListener('click', buildAndPrintReport);
 
+/* ---------------------------------------------------------------
+   EXPORTAR PARA O MONDAY
+   Planilha CSV no formato do quadro "Licenças e Obrigações". No Monday: Importar → Excel/CSV,
+   opção "Atualizar" casando pela coluna ID. O sistema continua sendo a base oficial.
+--------------------------------------------------------------- */
+const MONDAY_EXPORT_COLUMNS = ['Nome','ID','Unidade','UF','Categoria','Órgão emissor','Tipo de licença','Nº processo',
+  'Status da licença','Risco','Emissão','Vencimento','Antecedência (dias)','Abertura da janela','Situação do prazo',
+  'Link no sistema','Última sincronização','Grupo'];
+const MONDAY_RISK = {alto: 'Alto', 'médio': 'Médio', medio: 'Médio', baixo: 'Baixo'};
+
+function mondayExportRow(lic, today = todayStr()){
+  const span = renewalWindow(lic);
+  const dispensada = ['Dispensada','Não aplicável'].includes(lic.status);
+  let prazo = 'Sem vencimento';
+  if(span) prazo = span.vencimento < today ? 'Vencida' : (span.abertura <= today ? 'Janela aberta' : 'Em dia');
+  let grupo = 'Em dia';
+  if(dispensada) grupo = 'Dispensadas/Inexigíveis';
+  else if(prazo === 'Vencida') grupo = 'Vencidas';
+  else if(['Pendente','Em análise','Indeferida'].includes(lic.status)) grupo = 'Em andamento';
+  else if(prazo === 'Janela aberta') grupo = 'Janela de renovação aberta';
+  const isoOrEmpty = v=>/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '';
+  return [
+    [lic.id, lic.tipoLicenca, lic.unidade].filter(Boolean).join(' · '),
+    lic.id, lic.unidade || '', lic.uf || '', lic.categoria || '', lic.orgaoEmissor || '', lic.tipoLicenca || '',
+    lic.nProcesso || '', lic.status || '', MONDAY_RISK[String(lic.risco || '').toLowerCase()] || 'NA',
+    isoOrEmpty(lic.dataEmissao), span ? span.vencimento : '', span ? span.lead : '', span ? span.abertura : '',
+    prazo, (typeof location === 'undefined' ? '' : location.href.split('#')[0]) + '#view=licencas', today, grupo
+  ];
+}
+
+function mondayExportCsv(list, today = todayStr()){
+  const cell = value=>{
+    let text = String(value ?? '');
+    if(/^[=+\-@]/.test(text)) text = "'" + text; // evita fórmula ao abrir no Excel
+    return /[",\n;]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const rows = [MONDAY_EXPORT_COLUMNS, ...list.map(lic=>mondayExportRow(lic, today))];
+  return '﻿' + rows.map(row=>row.map(cell).join(',')).join('\r\n');
+}
+
+function exportToMonday(){
+  const csv = mondayExportCsv(DATA);
+  const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = `licencas-monday-${todayStr()}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(link.href), 1000);
+  showToast('Planilha gerada. No Monday: Importar → "Atualizar" casando pela coluna ID.');
+}
+document.getElementById('btnExportMonday').addEventListener('click', exportToMonday);
+
 function setAuthenticatedUser(session){
   const userChip = document.getElementById('userChip');
   const signOut = document.getElementById('btnSignOut');
@@ -2989,7 +3043,7 @@ function buildAndPrintReport(){
 function setAppReady(ready){
   appReady = ready;
   document.querySelector('main').inert = !ready;
-  ['btnNewLic', 'btnNewUnit', 'btnReset', 'btnExport', 'btnSync', 'btnReloadServer', 'btnImportLocal', 'menuNewUnit', 'menuExport']
+  ['btnNewLic', 'btnNewUnit', 'btnReset', 'btnExport', 'btnExportMonday', 'btnSync', 'btnReloadServer', 'btnImportLocal', 'menuNewUnit', 'menuExport', 'menuExportMonday']
     .forEach(id=>document.getElementById(id).disabled = !ready);
   ['btnSync', 'btnReloadServer', 'btnImportLocal']
     .forEach(id=>document.getElementById(id).hidden = !remoteEnabled);

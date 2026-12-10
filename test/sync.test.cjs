@@ -1537,3 +1537,21 @@ test('pasta GED aceita so link do SharePoint ou OneDrive ao salvar a licenca', a
   assert.equal(await app.run('saveLicenseEdit()'), true);
   assert.equal(app.run('DATA[0].pastaGED'), 'https://tecsoil.sharepoint.com/sites/ged/pasta');
 });
+
+test('exportacao para o Monday calcula prazo e grupo e protege contra formula', ()=>{
+  const app = createApp();
+  const csv = app.run(`mondayExportCsv([
+    {id:'L-1', tipoLicenca:'LO', unidade:'Fabrica', status:'Obtida', risco:'alto', vencimento:'2027-01-20', antecedenciaDias:120},
+    {id:'L-2', tipoLicenca:'CAR', unidade:'Farm', status:'Em análise', vencimento:'2028-12-31'},
+    {id:'L-3', tipoLicenca:'DAIL', unidade:'Torre', status:'Dispensada', nProcesso:'=1+1'},
+    {id:'L-4', tipoLicenca:'LP', unidade:'X', status:'Obtida', vencimento:'2026-12-01'}
+  ], '2026-12-10')`);
+  const lines = csv.replace('﻿','').split('\r\n');
+  assert.equal(lines.length, 5);
+  assert.match(lines[0], /^Nome,ID,Unidade/);
+  assert.match(lines[1], /^L-1 · LO · Fabrica,L-1,.*Alto,.*2027-01-20,120,2026-09-22,Janela aberta,.*,Janela de renovação aberta$/);
+  assert.match(lines[2], /Em dia,.*,Em andamento$/);
+  assert.match(lines[3], /'=1\+1/);
+  assert.match(lines[3], /Sem vencimento,.*Dispensadas\/Inexigíveis$/);
+  assert.match(lines[4], /Vencida,.*,Vencidas$/);
+});

@@ -2,6 +2,11 @@
 
 Todas as alterações relevantes deste projeto serão documentadas neste arquivo.
 
+## 1.17.0 — 2026-12-10
+
+- Botão "Exportar para o Monday": gera a planilha CSV das licenças no formato do quadro "Licenças e Obrigações", com situação do prazo, abertura da janela e grupo calculados. No Monday, importe com a opção "Atualizar" casando pela coluna ID.
+- Atividades voltam a ser editadas no painel (`activitiesSource: 'painel'`); o Monday fica só com prazos e alertas das licenças.
+
 ## [1.16.0] - 2026-12-10
 
 ### Integração com o Monday
