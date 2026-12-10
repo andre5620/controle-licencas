@@ -56,7 +56,7 @@ function createService({state = {model: emptyModel(), revision: 2}, tables = {},
   return {service: window.LicenseDataService, state, calls};
 }
 
-function createApp({remote = true, service = {}, storage = new Map(), withCatalog = false, withFlows = false} = {}){
+function createApp({remote = true, service = {}, storage = new Map(), withCatalog = false, withFlows = false, integration} = {}){
   const elements = new Map();
   const errors = [];
   const element = id=>{
@@ -82,7 +82,8 @@ function createApp({remote = true, service = {}, storage = new Map(), withCatalo
       save: async (_model, revision)=>revision + 1,
       ...service
     },
-    addEventListener(){}, location: {hash: '', reload(){}}
+    addEventListener(){}, location: {hash: '', reload(){}},
+    ...(integration ? {INTEGRATION_CONFIG: integration} : {})
   };
   const context = vm.createContext({
     window, document: {
@@ -1473,4 +1474,66 @@ test('aba indicadores tem rota propria no endereco', ()=>{
   const route = hash=>app.run(`navigatePanel(${JSON.stringify(hash)}); [activePanel, currentViewKey()].join()`);
   assert.equal(route('#view=indicadores'), 'indicators,indicadores');
   assert.equal(route('#view=licencas'), 'license,licencas');
+});
+
+/* Integração com o Monday (v1.16.0) */
+const mondayApp = (extra = {})=>createApp({withCatalog: true, withFlows: true,
+  integration: {activitiesSource: 'monday', mondayBoardUrl: 'https://solinftec.monday.com/boards/123'}, ...extra});
+
+test('com atividades do Monday a tabela fica somente leitura e sem botoes de edicao', async ()=>{
+  const app = mondayApp();
+  await app.run('loadData()');
+  app.run(`var lic = ${flowLicense({activities: [
+    {id: 'L-F-A1', name: 'Protocolo', owner: 'Ana', status: 'Working on it', dataInicio: '2026-12-01', dataFim: '2026-12-20',
+      subatividades: [{id: 'L-F-A1-S01', name: 'Pagar taxa', status: 'Stuck'}, {id: 'L-F-A1-S02', name: 'Enviar', status: 'Done', removidaMonday: true}]}
+  ]})};`);
+  const markup = app.run('renderActivities(lic)');
+  assert.match(markup, /editadas no Monday/);
+  assert.match(markup, /href="https:\/\/solinftec\.monday\.com\/boards\/123"/);
+  assert.match(markup, /Em andamento/);
+  assert.match(markup, /Travado/);
+  assert.match(markup, /Concluído/);
+  assert.match(markup, /Removida no Monday — revisar/);
+  assert.doesNotMatch(markup, /data-af=|data-sf=|data-add-act|data-del-act|data-add-sub|<input|<select/);
+});
+
+test('com atividades do Monday o fluxo nao oferece concluir etapa, importar nem novo ciclo', async ()=>{
+  const app = mondayApp();
+  await app.run('loadData()');
+  app.run(`var lic = ${flowLicense()}; applyFlow(lic, 'licenca');`);
+  const markup = app.run('renderFlow(lic)');
+  assert.doesNotMatch(markup, /data-flow-complete|data-flow-import|data-flow-cycle/);
+  assert.match(markup, /Conclua as atividades no Monday/);
+  assert.doesNotMatch(app.run(`renderFlow(${flowLicense()})`), /data-flow-apply/);
+});
+
+test('sem a integracao o painel continua editando atividades com rotulos em portugues', async ()=>{
+  const app = createApp({withCatalog: true, withFlows: true});
+  await app.run('loadData()');
+  app.run(`var lic = ${flowLicense({activities: [{id: 'A1', name: 'Protocolo', status: 'Done'}]})};`);
+  const markup = app.run('renderActivities(lic)');
+  assert.match(markup, /data-af="status"/);
+  assert.match(markup, /<option value="Done" selected>Concluído<\/option>/);
+  assert.match(markup, /data-add-act/);
+});
+
+test('link do Monday so aceita https em monday.com', ()=>{
+  const app = createApp();
+  assert.equal(app.run("mondayUrl('https://solinftec.monday.com/boards/1/pulses/2')"), 'https://solinftec.monday.com/boards/1/pulses/2');
+  assert.equal(app.run("mondayUrl('http://solinftec.monday.com/boards/1')"), '');
+  assert.equal(app.run("mondayUrl('https://monday.com.evil.example/x')"), '');
+  assert.equal(app.run("mondayUrl('javascript:alert(1)')"), '');
+});
+
+test('pasta GED aceita so link do SharePoint ou OneDrive ao salvar a licenca', async ()=>{
+  const app = createApp();
+  await app.run('loadData()');
+  app.run("DATA = [window.DEFAULT_DATA[0]];");
+  await app.run("startLicenseEdit(DATA[0].id)");
+  app.run("licenseEditor.draft.pastaGED = 'https://example.com/pasta'; licenseEditor.dirty = true;");
+  assert.equal(await app.run('saveLicenseEdit()'), false);
+  assert.equal(app.run('DATA[0].pastaGED'), undefined);
+  app.run("licenseEditor.draft.pastaGED = ' https://tecsoil.sharepoint.com/sites/ged/pasta ';");
+  assert.equal(await app.run('saveLicenseEdit()'), true);
+  assert.equal(app.run('DATA[0].pastaGED'), 'https://tecsoil.sharepoint.com/sites/ged/pasta');
 });

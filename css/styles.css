@@ -532,3 +532,9 @@ footer.app-footer .app-version{display:block;margin-top:4px;opacity:.7;}
   .rep-table thead{display:table-header-group;}
   .rep-table tr{break-inside:avoid;}
 }
+
+/* Atividades sincronizadas do Monday (somente leitura) */
+.act-table-ro td{padding:7px 8px;vertical-align:top;font-size:12.5px;}
+.act-table-ro .act-sub-ro td:first-child{padding-left:22px;color:var(--ink-soft);}
+.act-table-ro .act-status{display:inline-block;padding:2px 8px;}
+.monday-link{font-weight:400;font-size:12px;margin-left:8px;}
