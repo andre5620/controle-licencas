@@ -4,5 +4,5 @@
    mondayBoardUrl: link do quadro "Licenças e Obrigações", usado quando a licença ainda não tem item. */
 window.INTEGRATION_CONFIG = {
   activitiesSource: 'monday',
-  mondayBoardUrl: ''
+  mondayBoardUrl: 'https://pmo-solinftec.monday.com/boards/18443665738'
 };
